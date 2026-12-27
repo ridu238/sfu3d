@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Village & Tenaga Boleh Diperbaharui — 3D Web Viewer</title>
+  <style>
+    :root {
+      --bg: #08090c;
+      --panel: rgba(14, 17, 23, 0.78);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f3f5f8;
+      --muted: #9aa4b2;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.18);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      cursor: grab;
+    }
+    #canvas-wrap:active { cursor: grabbing; }
+
+    /* Top header badge */
+    .hud-top {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .title-card, .lighting-bar {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-radius: 14px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .title-card {
+      padding: 12px 16px;
+      max-width: 380px;
+    }
+
+    .title-card h1 {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: var(--text);
+    }
+
+    .title-card p {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .lighting-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px;
+    }
+
+    button.pill {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+      white-space: nowrap;
+    }
+
+    button.pill:hover {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text);
+    }
+
+    button.pill.active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+    }
+
+    .sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+
+    /* Bottom camera preset dock */
+    .hud-bottom {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: calc(100vw - 24px);
+      z-index: 10;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-radius: 14px;
+      padding: 6px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    }
+
+    .hud-bottom::-webkit-scrollbar { height: 0; }
+
+    /* Loading overlay */
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #07080b;
+      transition: opacity 0.45s ease;
+    }
+
+    #loader.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .loader-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      color: #e2e8f0;
+    }
+
+    .progress-track {
+      width: 240px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #0284c7, #38bdf8);
+      transition: width 0.15s ease;
+    }
+
+    #loader-status {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .hint-footer {
+      position: fixed;
+      bottom: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.42);
+      pointer-events: none;
+      text-align: center;
+      white-space: nowrap;
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="loader">
+    <div class="loader-title">Memuatkan Model 3D Diorama Smart Village…</div>
+    <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+    <div id="loader-status">0%</div>
+  </div>
+
+  <div id="canvas-wrap"></div>
+
+  <header class="hud-top">
+    <div class="title-card">
+      <h1>Diorama Smart Village &amp; Tenaga Boleh Diperbaharui</h1>
+      <p>Model 3D PBR dari Blender &bull; Drag untuk pusing, Scroll untuk zoom, Klik kanan untuk pan</p>
+    </div>
+
+    <div class="lighting-bar" role="toolbar" aria-label="Kawalan Pencahayaan">
+      <button class="pill active" data-light="studio">Studio Gelap</button>
+      <button class="pill" data-light="day">Siang Cerah</button>
+      <button class="pill" data-light="night">Mod Malam</button>
+      <div class="sep"></div>
+      <button class="pill" id="btn-rotate">Auto-Pusing</button>
+    </div>
+  </header>
+
+  <nav class="hud-bottom" role="toolbar" aria-label="Sudut Kamera Zon">
+    <button class="pill active" data-cam="overview">Keseluruhan</button>
+    <button class="pill" data-cam="hydro">Air Terjun &amp; Hidro</button>
+    <button class="pill" data-cam="wind">Penjana Angin</button>
+    <button class="pill" data-cam="farm">Pertanian &amp; Servo</button>
+    <button class="pill" data-cam="village">Smart Village</button>
+    <button class="pill" data-cam="solar">Kereta Solar &amp; Stesen</button>
+    <button class="pill" data-cam="arduino">Panel Arduino 1 &amp; 2</button>
+  </nav>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const container = document.getElementById('canvas-wrap');
+    const loaderEl = document.getElementById('loader');
+    const progressFill = document.getElementById('progress-fill');
+    const loaderStatus = document.getElementById('loader-status');
+
+    // 1. Renderer setup with realistic ACES Filmic tone mapping & soft shadows
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // 2. Scene & PMREM Studio Environment Reflections (makes glass, water, metal & solar panels realistic!)
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x07080b);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.62;
+
+    // 3. Camera & Smooth OrbitControls
+    const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.02, 50);
+    camera.position.set(-0.05, 0.86, 1.62);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.target.set(-0.04, 0.21, 0.03);
+    controls.minDistance = 0.28;
+    controls.maxDistance = 3.8;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.autoRotate = false;
+    controls.autoRotateSpeed = 0.9;
+
+    // 4. Museum Studio Lighting Rig (Key, Cool Fill, Rim, Front Electronics Fill + Warm Village & LED Lights)
+    const hemiLight = new THREE.HemisphereLight(0xdcebff, 0x2a231c, 0.55);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff4e6, 2.35);
+    keyLight.position.set(-0.65, 1.85, 1.35);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 0.4;
+    keyLight.shadow.camera.far = 5.0;
+    const d = 1.1;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.012;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xcbe2ff, 0.95);
+    fillLight.position.set(1.5, 1.0, 0.85);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xeef6ff, 1.25);
+    rimLight.position.set(0.0, 1.35, -1.55);
+    scene.add(rimLight);
+
+    const frontFill = new THREE.DirectionalLight(0xfff8ef, 0.65);
+    frontFill.position.set(0.0, 0.35, 1.65);
+    scene.add(frontFill);
+
+    // Warm Village Street Lamp Point Lights (converted from Blender Z-up to Three.js Y-up: x, z, -y)
+    const accentLights = [];
+    const lampCoords = [
+      [0.125, 0.225, 0.048, 0xffbe66, 0.35, 0.45],
+      [0.235, 0.230, -0.018, 0xffbe66, 0.35, 0.45],
+      [0.310, 0.240, -0.125, 0xffbe66, 0.35, 0.45],
+      // Red Relay LED glow accents on Arduino 1 & 2
+      [-0.241, 0.048, 0.376, 0xff2818, 0.14, 0.18],
+      [0.449,  0.048, 0.376, 0xff2818, 0.14, 0.18],
+      // Hydro generator LEDs glow
+      [-0.055, 0.245, -0.035, 0xff5533, 0.10, 0.18],
+    ];
+    for (const [x, y, z, color, intensity, dist] of lampCoords) {
+      const pl = new THREE.PointLight(color, intensity, dist, 2.0);
+      pl.position.set(x, y, z);
+      scene.add(pl);
+      accentLights.push({ light: pl, baseIntensity: intensity });
+    }
+
+    // Subtle matte studio shadow floor under plywood base
+    const floorGeo = new THREE.PlaneGeometry(8, 8);
+    const floorMat = new THREE.ShadowMaterial({ opacity: 0.42 });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.001;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // 5. Load Smart Village Diorama GLB
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.load(
+      './smart_village_diorama.glb?v=2',
+      (gltf) => {
+        const model = gltf.scene;
+        model.traverse((child) => {
+          if (!child.isMesh) return;
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          const isTransparentObj =
+            child.name.includes('Acrylic') ||
+            child.name.includes('Tank_') ||
+            child.name.includes('Tube') ||
+            child.name.includes('Hose') ||
+            child.name.includes('Water');
+
+          child.castShadow = !isTransparentObj;
+          child.receiveShadow = true;
+
+          for (const m of mats) {
+            if (!m) continue;
+            // Refine glass & water materials for crystal-clear WebGL rendering
+            if (m.name === 'M_Acrylic_Clear' || m.name === 'M_Tube_Clear') {
+              m.transparent = true;
+              m.depthWrite = false;
+              m.roughness = 0.04;
+              m.envMapIntensity = 1.6;
+              m.side = THREE.DoubleSide;
+            } else if (m.name === 'M_Water_Tank' || m.name === 'M_Water_River') {
+              m.transparent = true;
+              m.depthWrite = false;
+              m.roughness = 0.05;
+              m.envMapIntensity = 1.5;
+            } else if (m.name === 'M_Solar_Panel') {
+              m.envMapIntensity = 1.45;
+              m.roughness = 0.16;
+            } else if (m.name.startsWith('M_Sign_')) {
+              m.color.setHex(0xc8cbd0);
+              m.roughness = 0.78;
+              m.envMapIntensity = 0.22;
+            }
+          }
+        });
+
+        scene.add(model);
+        loaderEl.classList.add('hidden');
+      },
+      (xhr) => {
+        if (xhr.total > 0) {
+          const pct = Math.min(100, Math.round((xhr.loaded / xhr.total) * 100));
+          progressFill.style.width = `${pct}%`;
+          loaderStatus.textContent = `${pct}% (${(xhr.loaded / 1048576).toFixed(1)} MB)`;
+        }
+      },
+      (err) => {
+        console.error('GLB Load Error:', err);
+        loaderStatus.textContent = 'Ralat memuatkan fail 3D GLB. Sila semak console.';
+      }
+    );
+
+    // 6. Smooth Camera Zone Transitions (Three.js Y-up coords: X=Blender X, Y=Blender Z, Z=-Blender Y)
+    const CAM_PRESETS = {
+      overview: { pos: [-0.05, 0.86, 1.62], target: [-0.04, 0.21, 0.03] },
+      hydro:    { pos: [-0.12, 0.48, 0.56], target: [-0.15, 0.25, -0.06] },
+      wind:     { pos: [ 0.26, 0.64, 0.38], target: [-0.01, 0.48, -0.23] },
+      farm:     { pos: [-0.46, 0.44, 0.72], target: [-0.36, 0.16, 0.19] },
+      village:  { pos: [ 0.46, 0.48, 0.54], target: [ 0.24, 0.20, -0.09] },
+      solar:    { pos: [ 0.58, 0.42, 0.76], target: [ 0.38, 0.18, 0.14] },
+      arduino:  { pos: [ 0.00, 0.34, 1.08], target: [ 0.00, 0.08, 0.36] },
+    };
+
+    let camAnim = null;
+    function focusCamera(key) {
+      const p = CAM_PRESETS[key];
+      if (!p) return;
+      camAnim = {
+        startPos: camera.position.clone(),
+        endPos: new THREE.Vector3(...p.pos),
+        startTarget: controls.target.clone(),
+        endTarget: new THREE.Vector3(...p.target),
+        t: 0,
+      };
+    }
+
+    document.querySelectorAll('[data-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        focusCamera(btn.dataset.cam);
+      });
+    });
+
+    // Stop camera glide if user grabs the canvas
+    controls.addEventListener('start', () => { camAnim = null; });
+
+    // 7. Lighting Mode Switcher (Studio Gelap / Siang Cerah / Mod Malam)
+    const LIGHT_MODES = {
+      studio: {
+        bg: 0x07080b, envInt: 0.62, exposure: 1.08,
+        hemi: 0.55, key: 2.35, keyCol: 0xfff4e6, fill: 0.95, rim: 1.25, front: 0.65, accentMul: 1.0,
+      },
+      day: {
+        bg: 0xdbeafe, envInt: 1.05, exposure: 1.12,
+        hemi: 1.15, key: 2.85, keyCol: 0xfffaf0, fill: 1.15, rim: 0.90, front: 0.85, accentMul: 0.5,
+      },
+      night: {
+        bg: 0x040712, envInt: 0.22, exposure: 0.96,
+        hemi: 0.18, key: 0.48, keyCol: 0x7ba4e8, fill: 0.32, rim: 0.72, front: 0.24, accentMul: 3.4,
+      },
+    };
+
+    function applyLightMode(modeKey) {
+      const m = LIGHT_MODES[modeKey];
+      if (!m) return;
+      scene.background = new THREE.Color(m.bg);
+      scene.environmentIntensity = m.envInt;
+      renderer.toneMappingExposure = m.exposure;
+      hemiLight.intensity = m.hemi;
+      keyLight.intensity = m.key;
+      keyLight.color.setHex(m.keyCol);
+      fillLight.intensity = m.fill;
+      rimLight.intensity = m.rim;
+      frontFill.intensity = m.front;
+      for (const a of accentLights) {
+        a.light.intensity = a.baseIntensity * m.accentMul;
+      }
+    }
+
+    document.querySelectorAll('[data-light]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-light]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        applyLightMode(btn.dataset.light);
+      });
+    });
+
+    const btnRotate = document.getElementById('btn-rotate');
+    btnRotate.addEventListener('click', () => {
+      controls.autoRotate = !controls.autoRotate;
+      btnRotate.classList.toggle('active', controls.autoRotate);
+    });
+
+    // 8. Responsive Resize & Render Loop
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      if (camAnim) {
+        camAnim.t = Math.min(1, camAnim.t + dt * 2.1);
+        const ease = 1 - Math.pow(1 - camAnim.t, 3);
+        camera.position.lerpVectors(camAnim.startPos, camAnim.endPos, ease);
+        controls.target.lerpVectors(camAnim.startTarget, camAnim.endTarget, ease);
+        if (camAnim.t >= 1) camAnim = null;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
